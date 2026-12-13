@@ -47,6 +47,9 @@ cargo build --release
 cargo test
 ```
 
+`matlab-impl/` holds the original MATLAB toy. It is kept for history and is not
+maintained.
+
 ## Usage
 
 ```

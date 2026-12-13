@@ -66,7 +66,11 @@ fn hex(bytes: &[u8]) -> String {
 
 /// Decode hex (either case) back to bytes.
 fn unhex(s: &str) -> Result<Vec<u8>, String> {
-    if !s.len().is_multiple_of(2) {
+    // checked first so the byte-index slicing below cannot split a character
+    if !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("invalid hex".into());
+    }
+    if s.len() % 2 != 0 {
         return Err("hex string must have even length".into());
     }
     (0..s.len())
@@ -83,10 +87,12 @@ fn label_arg(args: &[String], idx: usize) -> &[u8] {
 // --- subcommands -----------------------------------------------------------
 
 fn cmd_keygen(args: &[String]) -> Result<(), String> {
-    let bits = args
-        .first()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(DEFAULT_BITS);
+    let bits = match args.first() {
+        Some(s) => s
+            .parse()
+            .map_err(|_| "bits must be a positive integer".to_string())?,
+        None => DEFAULT_BITS,
+    };
     let kp = generate_keypair(bits).map_err(|e| e.to_string())?;
     eprintln!("{WARNING}\n");
     println!("bits = {}", kp.bits);
@@ -107,11 +113,8 @@ fn cmd_encrypt(args: &[String]) -> Result<(), String> {
         n: parse_int(n, "n")?,
         e: parse_int(e, "e")?,
     };
-    if (pk.n.bits() as usize).saturating_sub(1) / 8 == 0 {
-        return Err("modulus too small to encode a byte".into());
-    }
     let msg = msg.join(" ");
-    let blocks = rsa_demo::encrypt_bytes(&pk, msg.as_bytes());
+    let blocks = rsa_demo::encrypt_bytes(&pk, msg.as_bytes()).map_err(|e| e.to_string())?;
     // print length then blocks so decrypt can restore exact bytes
     println!("len = {}", msg.len());
     let joined: Vec<String> = blocks.iter().map(ToString::to_string).collect();
@@ -123,9 +126,6 @@ fn cmd_decrypt(args: &[String]) -> Result<(), String> {
     let [n, d, len, block_strs @ ..] = args else {
         return Err("decrypt needs <n> <d> <len> <blocks..>".into());
     };
-    if block_strs.is_empty() {
-        return Err("decrypt needs at least one block".into());
-    }
     let sk = PrivateKey {
         n: parse_int(n, "n")?,
         d: parse_int(d, "d")?,
@@ -137,7 +137,7 @@ fn cmd_decrypt(args: &[String]) -> Result<(), String> {
         .iter()
         .map(|s| parse_int(s, "block"))
         .collect::<Result<_, _>>()?;
-    let bytes = rsa_demo::decrypt_bytes(&sk, &blocks, len);
+    let bytes = rsa_demo::decrypt_bytes(&sk, &blocks, len).map_err(|e| e.to_string())?;
     // the point is the math, so show text even if the bytes aren't valid UTF-8
     println!("{}", String::from_utf8_lossy(&bytes));
     Ok(())
@@ -220,8 +220,8 @@ fn cmd_demo() -> Result<(), String> {
     println!("verify(m+1, s)  = {}", verify(&kp.public, &(&m + 1u32), &s));
 
     let text = b"the modulus remains";
-    let ct = rsa_demo::encrypt_bytes(&kp.public, text);
-    let pt = rsa_demo::decrypt_bytes(&kp.private, &ct, text.len());
+    let ct = rsa_demo::encrypt_bytes(&kp.public, text).map_err(|e| e.to_string())?;
+    let pt = rsa_demo::decrypt_bytes(&kp.private, &ct, text.len()).map_err(|e| e.to_string())?;
     println!("\nbyte roundtrip  = {:?}", String::from_utf8_lossy(&pt));
     Ok(())
 }
