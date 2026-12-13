@@ -72,6 +72,12 @@ pub enum RsaError {
     MessageTooLarge,
     /// Requested key size too small to be meaningful for the demo.
     KeyTooSmall,
+    /// The modulus is too small to hold even one byte per block.
+    ModulusTooSmall,
+    /// The stated plaintext length does not fit the number of blocks.
+    LengthMismatch,
+    /// A decrypted block is wider than its slot: wrong key or corrupt input.
+    CorruptBlock,
 }
 
 impl std::fmt::Display for RsaError {
@@ -81,6 +87,11 @@ impl std::fmt::Display for RsaError {
                 write!(f, "message integer must be < n (0 <= m < n)")
             }
             Self::KeyTooSmall => write!(f, "key size too small (need >= 16 bits)"),
+            Self::ModulusTooSmall => write!(f, "modulus too small to encode a byte"),
+            Self::LengthMismatch => write!(f, "length does not match the number of blocks"),
+            Self::CorruptBlock => {
+                write!(f, "decrypted block too wide (wrong key or corrupt input)")
+            }
         }
     }
 }
@@ -251,48 +262,52 @@ pub fn verify(pk: &PublicKey, m: &BigUint, s: &BigUint) -> bool {
 
 // --- byte-block helpers ----------------------------------------------------
 
+/// Block size in bytes: the largest k with 256^k < n, i.e. floor((bits-1)/8).
+fn block_bytes(n: &BigUint) -> Result<usize, RsaError> {
+    match n.bits().saturating_sub(1) / 8 {
+        0 => Err(RsaError::ModulusTooSmall),
+        k => Ok(k as usize),
+    }
+}
+
 /// Encrypt a byte slice by chunking into blocks smaller than n, encrypting
 /// each as an integer. This is ECB-style and leaks structure; it exists only
 /// to mirror the original's file-encoding behaviour for demonstration.
-#[must_use]
-pub fn encrypt_bytes(pk: &PublicKey, data: &[u8]) -> Vec<BigUint> {
-    // block size in bytes: largest k with 256^k < n, i.e. floor((bits-1)/8)
-    let block = ((pk.n.bits() as usize) - 1) / 8;
-    let block = block.max(1);
-    data.chunks(block)
-        .map(|chunk| {
-            let m = BigUint::from_bytes_be(chunk);
-            // safe: m < 256^block < n by construction
-            m.modpow(&pk.e, &pk.n)
-        })
-        .collect()
+pub fn encrypt_bytes(pk: &PublicKey, data: &[u8]) -> Result<Vec<BigUint>, RsaError> {
+    // m < 256^block < n by construction
+    Ok(data
+        .chunks(block_bytes(&pk.n)?)
+        .map(|chunk| BigUint::from_bytes_be(chunk).modpow(&pk.e, &pk.n))
+        .collect())
 }
 
 /// Decrypt blocks produced by [`encrypt_bytes`]. `original_len` restores the
 /// exact byte length (leading zeros in a block are otherwise ambiguous).
-#[must_use]
-pub fn decrypt_bytes(sk: &PrivateKey, blocks: &[BigUint], original_len: usize) -> Vec<u8> {
-    let block = ((sk.n.bits() as usize) - 1) / 8;
-    let block = block.max(1);
-    let mut out = Vec::with_capacity(original_len);
-    let n_blocks = blocks.len();
-    for (i, c) in blocks.iter().enumerate() {
-        let m = c.modpow(&sk.d, &sk.n);
-        let bytes = m.to_bytes_be();
+pub fn decrypt_bytes(
+    sk: &PrivateKey,
+    blocks: &[BigUint],
+    original_len: usize,
+) -> Result<Vec<u8>, RsaError> {
+    let block = block_bytes(&sk.n)?;
+    // checked before any allocation: original_len is untrusted input
+    if original_len.div_ceil(block) != blocks.len() {
+        return Err(RsaError::LengthMismatch);
+    }
+    let mut out = Vec::new();
+    for c in blocks {
+        let bytes = decrypt(sk, c)?.to_bytes_be();
         // every block except possibly the last is `block` bytes wide;
         // left-pad with zeros that to_bytes_be dropped
-        let want = if i + 1 == n_blocks {
-            original_len - block * (n_blocks - 1)
-        } else {
-            block
-        };
-        if bytes.len() < want {
-            out.extend(std::iter::repeat_n(0u8, want - bytes.len()));
+        let want = block.min(original_len - out.len());
+        // zero serializes as one byte, which is fine for any slot
+        let bytes = if bytes == [0] { &[][..] } else { &bytes[..] };
+        if bytes.len() > want {
+            return Err(RsaError::CorruptBlock);
         }
-        out.extend_from_slice(&bytes);
+        out.resize(out.len() + want - bytes.len(), 0);
+        out.extend_from_slice(bytes);
     }
-    out.truncate(original_len);
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -328,9 +343,40 @@ mod tests {
     fn byte_roundtrip() {
         let kp = generate_keypair(1024).unwrap();
         let msg = b"the primes p and q are gone but the modulus remains";
-        let ct = encrypt_bytes(&kp.public, msg);
-        let pt = decrypt_bytes(&kp.private, &ct, msg.len());
+        let ct = encrypt_bytes(&kp.public, msg).unwrap();
+        let pt = decrypt_bytes(&kp.private, &ct, msg.len()).unwrap();
         assert_eq!(&pt, msg);
+    }
+
+    #[test]
+    fn byte_roundtrip_keeps_zeros() {
+        let kp = generate_keypair(256).unwrap();
+        for msg in [&[0u8; 70][..], &[0, 0, 1], &[]] {
+            let ct = encrypt_bytes(&kp.public, msg).unwrap();
+            assert_eq!(decrypt_bytes(&kp.private, &ct, msg.len()).unwrap(), msg);
+        }
+    }
+
+    #[test]
+    fn byte_helpers_reject_bad_input() {
+        let kp = generate_keypair(256).unwrap();
+        let ct = encrypt_bytes(&kp.public, b"hi").unwrap();
+        for len in [0, 1000, usize::MAX] {
+            assert_eq!(
+                decrypt_bytes(&kp.private, &ct, len),
+                Err(RsaError::LengthMismatch)
+            );
+        }
+        // "hi" is two bytes wide, so it cannot fit a one-byte slot
+        assert_eq!(
+            decrypt_bytes(&kp.private, &ct, 1),
+            Err(RsaError::CorruptBlock)
+        );
+        let zero = PrivateKey {
+            n: BigUint::zero(),
+            d: BigUint::one(),
+        };
+        assert_eq!(decrypt_bytes(&zero, &ct, 1), Err(RsaError::ModulusTooSmall));
     }
 
     #[test]
