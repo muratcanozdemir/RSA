@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src data:; script-src 'self' 'wasm-unsafe-eval'; base-uri 'none'; form-action 'none'">
+<title>RSA demo: textbook against OAEP</title>
+<meta name="description" content="Watch textbook RSA repeat itself and forge a signature, then compare RSAES-OAEP. Runs in your browser.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="app.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header class="container bar">
+  <span>rsa_demo</span>
+  <a href="https://github.com/muratcanozdemir/RSA">Source and releases</a>
+</header>
+<main class="container">
+  <h1>Why RSA needs padding</h1>
+  <p class="lead">A teaching demo that runs in your browser. Never protect real data with it.</p>
+  <noscript><p class="bad">This demo needs JavaScript and WebAssembly.</p></noscript>
+  <p id="status" class="status" role="status"></p>
+
+  <section class="panel">
+    <h2>Key</h2>
+    <div class="row">
+      <label for="bits">Size in bits</label>
+      <select id="bits"><option>1024</option><option selected>2048</option></select>
+      <button id="generate" class="primary">Generate key</button>
+    </div>
+    <dl>
+      <dt>n</dt><dd><output id="n">No key yet</output></dd>
+      <dt>e</dt><dd><output id="e">No key yet</output></dd>
+      <dt>d</dt><dd><output id="d">No key yet</output></dd>
+    </dl>
+  </section>
+
+  <section class="panel">
+    <h2>Encrypt the same message twice</h2>
+    <div class="row">
+      <label for="message">Message</label>
+      <input id="message" value="attack at dawn" maxlength="62">
+      <button id="encrypt" disabled>Encrypt twice</button>
+    </div>
+    <div class="compare">
+      <div>
+        <h3>Textbook</h3>
+        <output id="textbook-1">Generate a key first</output>
+        <output id="textbook-2">Generate a key first</output>
+        <output id="textbook-verdict" class="verdict"></output>
+      </div>
+      <div>
+        <h3>OAEP</h3>
+        <output id="oaep-1">Generate a key first</output>
+        <output id="oaep-2">Generate a key first</output>
+        <output id="oaep-verdict" class="verdict"></output>
+      </div>
+    </div>
+    <div class="row">
+      <button id="decrypt" disabled>Decrypt both</button>
+      <button id="tamper" disabled>Tamper with OAEP</button>
+    </div>
+    <output id="decrypted" class="verdict"></output>
+  </section>
+
+  <section class="panel">
+    <h2>Forge a textbook signature</h2>
+    <p>Sign two numbers, then multiply the signatures to sign their product.</p>
+    <div class="row">
+      <label for="m1">First</label>
+      <input id="m1" value="6" inputmode="numeric" maxlength="18">
+      <label for="m2">Second</label>
+      <input id="m2" value="7" inputmode="numeric" maxlength="18">
+      <button id="forge" disabled>Forge</button>
+    </div>
+    <output id="forged" class="verdict"></output>
+  </section>
+</main>
+</body>
+</html>

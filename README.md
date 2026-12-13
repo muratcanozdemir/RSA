@@ -40,6 +40,20 @@ depended on prebuilt MEX binaries not present in the repo. This rewrite:
 - keeps sign/verify but drops the original's signature-expiry and key-file
   registry machinery (that was app plumbing, not RSA).
 
+## Demo and downloads
+
+- [Try it in your browser](https://muratcanozdemir.github.io/RSA/). The crate is
+  compiled to WebAssembly and nothing leaves the page.
+- Prebuilt binaries are on the
+  [releases page](https://github.com/muratcanozdemir/RSA/releases). Each has a
+  signed build provenance attestation:
+
+  ```
+  gh attestation verify rsa_demo-<version>-<target>.tar.gz --repo muratcanozdemir/RSA
+  ```
+
+To build the demo page locally, run `web/build.sh`, then serve `web/dist` over HTTP.
+
 ## Build
 
 ```
